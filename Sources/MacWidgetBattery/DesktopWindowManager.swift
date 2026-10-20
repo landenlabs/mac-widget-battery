@@ -29,7 +29,7 @@ final class DesktopWindowManager: NSObject {
         let cfg  = appState.config
         let size = cfg.windowSize()   // btDeviceCount=0 initially; resized once BT scan completes
 
-        let win = NSWindow(
+        let win = WidgetWindow(
             contentRect: NSRect(x: cfg.effectiveX, y: cfg.effectiveY,
                                 width: size.width, height: size.height),
             styleMask:   .borderless,
@@ -49,6 +49,13 @@ final class DesktopWindowManager: NSObject {
         win.contentViewController = NSHostingController(rootView: root)
         win.orderFront(nil)
         self.window = win
+
+        // Move to the position remembered for the new display arrangement when
+        // screens are added/removed (also fires as externals attach after login/wake).
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updatePosition() }
+            .store(in: &cancellables)
 
         // Resize when config changes or BT device list changes
         Publishers.CombineLatest(appState.$config, btMonitor.$devices)
@@ -86,6 +93,9 @@ final class DesktopWindowManager: NSObject {
         isDragging = true
         win.level             = .floating
         win.ignoresMouseEvents = false
+        NSApp.activate(ignoringOtherApps: true)
+        win.orderFrontRegardless()
+        win.makeKey()
 
         let overlay = DragOverlayView(frame: contentView.bounds)
         overlay.autoresizingMask = [.width, .height]
@@ -94,6 +104,9 @@ final class DesktopWindowManager: NSObject {
         }
         contentView.addSubview(overlay, positioned: .above, relativeTo: nil)
         dragOverlay = overlay
+        (win as? WidgetWindow)?.onDragMove = { [weak self] origin in
+            self?.appState.updatePosition(x: origin.x, y: origin.y)
+        }
     }
 
     private func disableDragMode() {
@@ -115,5 +128,37 @@ extension DesktopWindowManager: NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         guard isDragging, let win = window else { return }
         appState.updatePosition(x: win.frame.origin.x, y: win.frame.origin.y)
+    }
+}
+
+/// Borderless window that can take key status so drag-mode clicks reach the overlay.
+final class WidgetWindow: NSWindow {
+    override var canBecomeKey:  Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// Set while in drag mode; handles the drag before any view (incl. SwiftUI's) sees the event.
+    var onDragMove: ((NSPoint) -> Void)?
+    private var dragStart: NSPoint = .zero
+    private var winStart:  NSPoint = .zero
+
+    override func sendEvent(_ event: NSEvent) {
+        guard onDragMove != nil else { return super.sendEvent(event) }
+        switch event.type {
+        case .leftMouseDown:
+            dragStart = NSEvent.mouseLocation
+            winStart  = frame.origin
+            NSCursor.closedHand.set()
+        case .leftMouseDragged:
+            let loc = NSEvent.mouseLocation
+            let origin = NSPoint(x: winStart.x + loc.x - dragStart.x,
+                                 y: winStart.y + loc.y - dragStart.y)
+            setFrameOrigin(origin)
+            onDragMove?(origin)
+        case .leftMouseUp:
+            NSCursor.openHand.set()
+            onDragMove?(frame.origin)
+        default:
+            super.sendEvent(event)
+        }
     }
 }
