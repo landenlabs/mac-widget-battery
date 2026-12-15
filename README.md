@@ -75,10 +75,12 @@ A lightweight, transparent **Battery desktop widget** for macOS. Displays live b
 ### Homebrew
 
 ```bash
-brew install --cask landenlabs/tap/mac-widget-battery
+brew tap landenlabs/tap
+brew trust --tap landenlabs/tap
+brew install --cask mac-widget-battery
 ```
 
-Upgrade with `brew upgrade --cask mac-widget-battery`. If Homebrew says the tap isn't trusted, run `brew trust --tap landenlabs/tap` first.
+Upgrade with `brew upgrade --cask mac-widget-battery`. Homebrew 7+ needs the `brew trust` step for third-party taps. Without it, the install still works, but `brew upgrade` won't see the app.
 
 ### Download
 
